@@ -138,12 +138,13 @@
 
   // All candidate lattices for a shape. `shapeAt(heading)` returns the polygon.
   const cache = new Map();
-  function lattices(key, shapeAt, size, gap) {
+  // `headings`: the rotations to try, in degrees (default every 18 degrees up to 180).
+  function lattices(key, shapeAt, size, gap, headings) {
     const ck = `${key}|${size}|${gap}`;
     if (cache.has(ck)) return cache.get(ck);
     const step = size / 40;
     const list = [];
-    for (let h = 0; h < 180; h += 18) {
+    for (const h of headings || [0, 18, 36, 54, 72, 90, 108, 126, 144, 162]) {
       const P = piece(shapeAt(h));
       const Q0 = piece(shapeAt(h + 180));
       const single = lattice([P], gap, step);
@@ -182,9 +183,9 @@
   }
 
   // Best packing of the shape in an aw x ah area. Returns an array of polygons.
-  function pack(key, shapeAt, size, gap, aw, ah) {
+  function pack(key, shapeAt, size, gap, aw, ah, headings) {
     let best = [];
-    for (const lat of lattices(key, shapeAt, size, gap)) {
+    for (const lat of lattices(key, shapeAt, size, gap, headings)) {
       const got = fill(lat, aw, ah);
       if (got.length > best.length) best = got;
     }

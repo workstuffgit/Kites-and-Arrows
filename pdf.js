@@ -60,22 +60,80 @@
   }
 
   const GAP = 3; // mm between packed pieces, for cutting
+  const LABEL_CLEAR = 8; // mm kept free around the labelled piece
+
+  // One piece per page (the first) carries its edge lengths and corner angles.
+  // Pieces too close to it for the labels are dropped from the page.
+  function clearForLabels(polys) {
+    if (polys.length < 2) return polys;
+    const first = polys[0];
+    return polys.filter((p, i) => i === 0 || root.Pack.polyDist(first, p) >= LABEL_CLEAR);
+  }
+
+  // Writes the length of every edge (in mm, without the unit) just outside the piece, and every corner
+  // angle inside it, or just outside the corner when it does not fit within
+  // `room` mm of the corner.
+  function labelPiece(c, poly, size, room) {
+    const k = poly.length;
+    const put = (x, y, angle, str) => {
+      const a = (angle * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a);
+      c.push(`BT /F1 ${size} Tf ${n(co)} ${n(si)} ${n(-si)} ${n(co)} ${n(x * PT)} ${n(y * PT)} Tm ${pdfStr(str)} Tj ET`);
+    };
+    c.push('q 0 0 0 rg');
+    for (let i = 0; i < k; i++) {
+      const a = poly[i], b = poly[(i + 1) % k];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
+      let nx = -uy, ny = ux;
+      const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      if (insidePoly([mid[0] + nx * 0.5, mid[1] + ny * 0.5], poly)) { nx = -nx; ny = -ny; }
+      let ang = (Math.atan2(uy, ux) * 180) / Math.PI;
+      let dx = ux, dy = uy;
+      if (ang > 90 || ang < -90) { ang += 180; dx = -dx; dy = -dy; }
+      const str = mm1(len);
+      const w = textWidth(str, size) / PT;
+      // Baseline offset so the text sits ~1.5 mm outside the edge.
+      const up = (dx * ny - dy * nx) > 0 ? 1.5 : 1.5 + (size * 0.7) / PT;
+      put(mid[0] - (dx * w) / 2 + nx * up, mid[1] - (dy * w) / 2 + ny * up, ang, str);
+    }
+    for (let i = 0; i < k; i++) {
+      const v = poly[i], p = poly[(i + k - 1) % k], q = poly[(i + 1) % k];
+      const u1 = [p[0] - v[0], p[1] - v[1]], u2 = [q[0] - v[0], q[1] - v[1]];
+      const l1 = Math.hypot(...u1), l2 = Math.hypot(...u2);
+      let bx = u1[0] / l1 + u2[0] / l2, by = u1[1] / l1 + u2[1] / l2;
+      const bl = Math.hypot(bx, by);
+      bx /= bl; by /= bl;
+      let inner = Math.acos(Math.max(-1, Math.min(1, (u1[0] * u2[0] + u1[1] * u2[1]) / (l1 * l2))));
+      if (!insidePoly([v[0] + bx * 0.5, v[1] + by * 0.5], poly)) { bx = -bx; by = -by; inner = 2 * Math.PI - inner; }
+      const str = `${Math.round((inner * 180) / Math.PI)}\u00b0`;
+      const hw = textWidth(str, size) / PT / 2 + 1;
+      let d = hw / Math.sin(Math.min(inner / 2, Math.PI / 2)) + 1.5;
+      if (d > room) d = -(hw + 2.5); // no room inside: put it outside the corner
+      put(v[0] + bx * d - hw + 1, v[1] + by * d - (size * 0.35) / PT, 0, str);
+    }
+    c.push('Q');
+  }
 
   // Pack as many full-size pieces as fit, trying both page orientations.
   // Returns { W, H, polys } in page millimetres (origin bottom-left), or { error }.
   function layout(kind, L, paper) {
+    const lay = packPage(kind, (h) => root.Penrose.polygon(kind, 0, 0, h, L), L, paper);
+    if (!lay.error) return lay;
+    const s = shapeAt(kind, L, 90);
+    return { error: `${kind === 'kite' ? 'Kite' : 'Arrow'} is ${mm1(Math.min(s.w, s.h))} x ${mm1(Math.max(s.w, s.h))} mm` };
+  }
+
+  // Same, for any shape: `shape(heading)` gives the polygon turned by heading degrees.
+  function packPage(key, shape, size, paper, headings) {
     const [pw, ph] = PAPERS[paper];
     let best = null;
     for (const [W, H] of [[pw, ph], [ph, pw]]) {
       const aw = W - 2 * MARGIN, ah = H - 2 * MARGIN - HEADER - FOOTER;
       if (aw <= 0 || ah <= 0) continue;
-      const polys = root.Pack.pack(kind, (h) => root.Penrose.polygon(kind, 0, 0, h, L), L, GAP, aw, ah);
+      const polys = root.Pack.pack(key, shape, size, GAP, aw, ah, headings);
       if (!best || polys.length > best.polys.length) best = { W, H, aw, ah, polys };
     }
-    if (!best || !best.polys.length) {
-      const s = shapeAt(kind, L, 90);
-      return { error: `${kind === 'kite' ? 'Kite' : 'Arrow'} is ${mm1(Math.min(s.w, s.h))} x ${mm1(Math.max(s.w, s.h))} mm` };
-    }
+    if (!best || !best.polys.length) return { error: 'does not fit' };
     // Centre the packed block in the free area.
     const b = bbox(best.polys.flat());
     const ox = MARGIN + (best.aw - (b.x1 - b.x0)) / 2 - b.x0;
@@ -85,16 +143,13 @@
   }
 
   function pageContent(kind, L, opts, lay) {
-    const { W, H, polys } = lay;
+    const { W, H } = lay;
+    const polys = clearForLabels(lay.polys);
     const S = L / root.Penrose.PHI;
     const count = polys.length;
     const c = [];
     const P = ([x, y]) => `${n(x * PT)} ${n(y * PT)}`;
     const text = (font, size, x, y, str) => c.push(`BT /${font} ${size} Tf ${n(x * PT)} ${n(y * PT)} Td ${pdfStr(str)} Tj ET`);
-    const textRot = (font, size, x, y, angle, str) => {
-      const a = (angle * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a);
-      c.push(`BT /${font} ${size} Tf ${n(co)} ${n(si)} ${n(-si)} ${n(co)} ${n(x * PT)} ${n(y * PT)} Tm ${pdfStr(str)} Tj ET`);
-    };
 
     // Shapes: outlines only, no fill, so the pieces print as clean cutting lines.
     c.push('q');
@@ -154,46 +209,7 @@
     c.push('Q');
 
     const labelSize = 8;
-    const poly = polys[0]; // labels only when a single piece fills the page
-    if (count === 1 && L >= 30) {
-      // Edge lengths, written along each edge just outside the shape.
-      for (let i = 0; i < 4; i++) {
-        const a = poly[i], b = poly[(i + 1) % 4];
-        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        const ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
-        let nx = -uy, ny = ux;
-        const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-        if (insidePoly([mid[0] + nx * 0.5, mid[1] + ny * 0.5], poly)) { nx = -nx; ny = -ny; }
-        let ang = (Math.atan2(uy, ux) * 180) / Math.PI;
-        let dx = ux, dy = uy;
-        if (ang > 90 || ang < -90) { ang += 180; dx = -dx; dy = -dy; }
-        const str = `${mm1(len)} mm`;
-        const w = textWidth(str, labelSize) / PT;
-        // Baseline offset so the text sits ~1.5 mm outside the edge.
-        const up = (dx * ny - dy * nx) > 0 ? 1.5 : 1.5 + (labelSize * 0.7) / PT;
-        const x = mid[0] - (dx * w) / 2 + nx * up;
-        const y = mid[1] - (dy * w) / 2 + ny * up;
-        textRot('F1', labelSize, x, y, ang, str);
-      }
-    }
-    if (count === 1 && L >= 40) {
-      // Corner angles, inside the shape along each corner's bisector.
-      for (let i = 0; i < 4; i++) {
-        const v = poly[i], p = poly[(i + 3) % 4], q = poly[(i + 1) % 4];
-        const u1 = [p[0] - v[0], p[1] - v[1]], u2 = [q[0] - v[0], q[1] - v[1]];
-        const l1 = Math.hypot(...u1), l2 = Math.hypot(...u2);
-        let bx = u1[0] / l1 + u2[0] / l2, by = u1[1] / l1 + u2[1] / l2;
-        const bl = Math.hypot(bx, by);
-        bx /= bl; by /= bl;
-        let inner = Math.acos(Math.max(-1, Math.min(1, (u1[0] * u2[0] + u1[1] * u2[1]) / (l1 * l2))));
-        if (!insidePoly([v[0] + bx * 0.5, v[1] + by * 0.5], poly)) { bx = -bx; by = -by; inner = 2 * Math.PI - inner; }
-        const deg = Math.round((inner * 180) / Math.PI);
-        const str = `${deg}\u00b0`;
-        const hw = textWidth(str, labelSize) / PT / 2 + 1;
-        const d = Math.min(L * 0.35, hw / Math.sin(Math.min(inner / 2, Math.PI / 2)) + 1.5);
-        text('F1', labelSize, v[0] + bx * d - hw + 1, v[1] + by * d - (labelSize * 0.35) / PT, str);
-      }
-    }
+    labelPiece(c, polys[0], labelSize, L * 0.35);
 
     // Scale bar
     const bar = W - 2 * MARGIN >= 120 ? 100 : 50;
@@ -204,7 +220,7 @@
       const t = i % 50 === 0 ? 3 : 1.5;
       c.push(`${P([MARGIN + i, by0])} m ${P([MARGIN + i, by0 + t])} l S`);
     }
-    text('F1', 8, MARGIN, by0 - 4.5, `Scale check: this bar is ${bar} mm long`);
+    text('F1', 8, MARGIN, by0 - 4.5, `Scale check: this bar is ${bar} mm long. Labelled piece: edge lengths in mm, corner angles in degrees.`);
 
     return c.join('\n');
   }
@@ -292,7 +308,8 @@
     const visible = plan.items.filter((it) => it.x1 > vx0 && it.x0 < vx0 + vw && it.y1 > vy0 && it.y0 < vy0 + vh);
     const paths = (kind) => visible.filter((it) => it.kind === kind)
       .map((it) => it.pts.map((p, i) => P(p[0], p[1]) + (i ? ' l' : ' m')).join(' ') + ' h').join('\n');
-    const kitePath = paths('kite'), dartPath = paths('dart');
+    const kinds = plan.kinds || ['kite', 'dart'];
+    const kitePath = paths(kinds[0]), dartPath = paths(kinds[1]);
     const lw = n(Math.max(0.15, Math.min(0.6, plan.L * k * 0.02)));
 
     const c = [];
@@ -319,27 +336,112 @@
     const top = H - MARGIN;
     c.push('0 0 0 rg');
     text('F2', 16, MARGIN, top - 6, `Layout: ${Math.round(r.w)} x ${Math.round(r.h)} mm rectangle`);
+    const names = plan.names || ['Kite', 'Arrow'];
     if (cover) {
+      const [a, b] = plan.kinds ? [cover.hats, cover.mirrored] : [cover.kites, cover.arrows];
+      const [na, nb] = plan.kinds ? ['hats', 'mirrored hats'] : ['kites', 'arrows'];
       text('F1', 10, MARGIN, top - 12,
-        `${cover.kites.total} kites (${cover.kites.whole} whole, ${cover.kites.cut} cut)   and   ` +
-        `${cover.arrows.total} arrows (${cover.arrows.whole} whole, ${cover.arrows.cut} cut)   = ${cover.kites.total + cover.arrows.total} pieces`);
+        `${a.total} ${na} (${a.whole} whole, ${a.cut} cut)   and   ` +
+        `${b.total} ${nb} (${b.whole} whole, ${b.cut} cut)   = ${a.total + b.total} pieces`);
     }
     const ratio = 1 / k;
     text('F1', 9, MARGIN, top - 17.5,
       `Scaled to fit the page (about 1:${ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)}), not real size. ` +
-      `Long side ${mm1(plan.L)} mm.` + (plan.angle ? ` Rectangle turned ${Math.round(plan.angle * 10) / 10}\u00b0 on the pattern.` : ''));
+      (plan.sizeText || `Long side ${mm1(plan.L)} mm.`) + (plan.angle ? ` Rectangle turned ${Math.round(plan.angle * 10) / 10}\u00b0 on the pattern.` : ''));
     // Colour key
     const key = (x, rgb, label) => {
       c.push(`q ${rgb} rg ${hexToRgb(colours.lineColor)} RG 0.4 w ${n(x * PT)} ${n((MARGIN + 1) * PT)} ${n(5 * PT)} ${n(4 * PT)} re B Q`);
       text('F1', 9, x + 7, MARGIN + 1.8, label);
     };
     c.push('0 0 0 rg');
-    key(MARGIN, hexToRgb(colours.kiteColor), 'Kite');
-    key(MARGIN + 25, hexToRgb(colours.arrowColor), 'Arrow');
+    key(MARGIN, hexToRgb(colours.kiteColor), names[0]);
+    key(MARGIN + 25, hexToRgb(colours.arrowColor), names[1]);
     c.push('0 0 0 rg');
-    text('F1', 9, MARGIN + 55, MARGIN + 1.8, 'Faded parts lie outside the rectangle (dashed) and are cut off.');
+    text('F1', 9, MARGIN + (plan.kinds ? 75 : 55), MARGIN + 1.8, 'Faded parts lie outside the rectangle (dashed) and are cut off.');
     return { W, H, content: c.join('\n') };
   }
 
-  root.KitePdf = { exportKiteArrow, PAPERS };
+  // ---- Hat (einstein tile) --------------------------------------------------
+  // Hat outline in mm with short edge s, turned by `heading` degrees and
+  // mirrored if asked. The tiling uses both, so they get separate pages.
+  function hatShape(s, heading, mirrored) {
+    const a = (heading * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a);
+    return root.Hat.outline.map(([x, y]) => {
+      const mx = mirrored ? -x : x;
+      return [(mx * co - y * si) * s, (mx * si + y * co) * s];
+    });
+  }
+
+  function hatPageContent(mirrored, s, opts, lay) {
+    const { W, H } = lay;
+    const polys = clearForLabels(lay.polys);
+    const count = polys.length;
+    const c = [];
+    const P = ([x, y]) => `${n(x * PT)} ${n(y * PT)}`;
+    const text = (font, size, x, y, str) => c.push(`BT /${font} ${size} Tf ${n(x * PT)} ${n(y * PT)} Td ${pdfStr(str)} Tj ET`);
+
+    c.push('q', '0.5 w 1 j', `${opts.line} RG`);
+    for (const poly of polys) c.push(P(poly[0]) + ' m ' + poly.slice(1).map((p) => P(p) + ' l').join(' ') + ' h S');
+    c.push('Q');
+    labelPiece(c, polys[0], 7, s * 0.55);
+
+    const what = mirrored ? 'mirrored hats' : 'hats';
+    const top = H - MARGIN;
+    c.push('0 0 0 rg');
+    text('F2', 16, MARGIN, top - 6, `${mirrored ? 'Mirrored hats' : 'Hats'}: ${count} on this page`);
+    text('F1', 10, MARGIN, top - 12, `Short edge ${mm1(s)} mm    Long edge ${mm1(s * Math.sqrt(3))} mm    13 sides    Gap ${GAP} mm`);
+    if (opts.cover) {
+      const cv = opts.cover;
+      const need = (mirrored ? cv.mirrored : cv.hats).total;
+      const copies = Math.ceil(need / count);
+      text('F2', 10, MARGIN, top - 17.5, need
+        ? `The ${Math.round(cv.w)} x ${Math.round(cv.h)} mm rectangle needs ${need} ${what}: print ${copies} ${copies === 1 ? 'copy' : 'copies'} of this page.`
+        : `The ${Math.round(cv.w)} x ${Math.round(cv.h)} mm rectangle needs no ${what}.`);
+    } else {
+      text('F1', 10, MARGIN, top - 17.5, 'No rectangle count (the rectangle was too large or invalid).');
+    }
+    text('F1', 9, MARGIN, top - 23, 'Print at 100% / "Actual size" (turn off "Fit to page"). Check the scale bar below with a ruler.');
+    text('F1', 9, MARGIN, top - 28, mirrored
+      ? 'A mirrored hat is the same shape turned over. If your material looks the same on both sides,'
+      : 'Every piece is the same shape. Place them as on the layout page; the pattern never repeats.');
+    if (mirrored) text('F1', 9, MARGIN, top - 32, 'you can cut these from the hat page instead and flip them.');
+
+    const bar = W - 2 * MARGIN >= 120 ? 100 : 50;
+    const by0 = MARGIN + 6;
+    c.push('0 0 0 RG 0.5 w');
+    c.push(`${P([MARGIN, by0])} m ${P([MARGIN + bar, by0])} l S`);
+    for (let i = 0; i <= bar; i += 10) {
+      const t = i % 50 === 0 ? 3 : 1.5;
+      c.push(`${P([MARGIN + i, by0])} m ${P([MARGIN + i, by0 + t])} l S`);
+    }
+    text('F1', 8, MARGIN, by0 - 4.5, `Scale check: this bar is ${bar} mm long. Labelled piece: edge lengths in mm, corner angles in degrees.`);
+    return c.join('\n');
+  }
+
+  // Returns { bytes } or { error }. s = short edge in mm.
+  function exportHat({ s, paper, hatColor, mirrorColor, lineColor, cover, layout: plan }) {
+    const pages = [];
+    for (const mirrored of [false, true]) {
+      // The hat sits on a hexagonal grid, so 30 degree steps cover every useful turn.
+      const lay = packPage(mirrored ? 'hatm' : 'hat', (h) => hatShape(s, h, mirrored), 4 * s, paper, [0, 30, 60, 90, 120, 150]);
+      if (lay.error) {
+        const b = bbox(hatShape(s, 0, false));
+        const [pw, ph] = PAPERS[paper];
+        return {
+          error: `A hat is about ${mm1(b.x1 - b.x0)} x ${mm1(b.y1 - b.y0)} mm, which does not fit on ${paper} ` +
+            `(${pw} x ${ph} mm) with margins. Choose a larger paper size or a shorter edge.`,
+        };
+      }
+      pages.push({ W: lay.W, H: lay.H, content: hatPageContent(mirrored, s, { line: hexToRgb(lineColor), cover: cover || null }, lay) });
+    }
+    if (plan) {
+      pages.push(layoutPage(paper, {
+        ...plan, kinds: ['hat', 'hatm'], names: ['Hat', 'Mirrored hat'],
+        sizeText: `Short edge ${mm1(s)} mm, long edge ${mm1(s * Math.sqrt(3))} mm.`,
+      }, cover, { kiteColor: hatColor, arrowColor: mirrorColor, lineColor }));
+    }
+    return { bytes: buildPdf(pages) };
+  }
+
+  root.KitePdf = { exportKiteArrow, exportHat, PAPERS };
 })(typeof window !== 'undefined' ? window : globalThis);

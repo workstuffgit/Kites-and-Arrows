@@ -148,13 +148,17 @@
   // A piece counts if any of its area is inside; it is "whole" if all of it is.
   function countCover(items, r, L) {
     const eps = 1e-6 * L * L;
-    const res = { kites: { total: 0, whole: 0, cut: 0 }, arrows: { total: 0, whole: 0, cut: 0 } };
+    const res = {
+      kites: { total: 0, whole: 0, cut: 0 }, arrows: { total: 0, whole: 0, cut: 0 },
+      hats: { total: 0, whole: 0, cut: 0 }, mirrored: { total: 0, whole: 0, cut: 0 },
+    };
+    const bucket = { kite: res.kites, dart: res.arrows, hat: res.hats, hatm: res.mirrored };
     for (const it of items) {
       if (it.x1 <= r.x || it.x0 >= r.x + r.w || it.y1 <= r.y || it.y0 >= r.y + r.h) continue;
       const inside = it.x0 >= r.x && it.x1 <= r.x + r.w && it.y0 >= r.y && it.y1 <= r.y + r.h;
       const a = inside ? it.area : clippedArea(it.pts, r);
       if (a <= eps) continue;
-      const c = it.kind === 'kite' ? res.kites : res.arrows;
+      const c = bucket[it.kind];
       c.total++;
       if (a >= it.area - eps) c.whole++; else c.cut++;
     }

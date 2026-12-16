@@ -20,6 +20,9 @@
   const canvas = $('canvas');
   const ctx = canvas.getContext('2d');
   const el = {
+    pattern: $('pattern'), hatShort: $('hatShort'), hatLong: $('hatLong'),
+    kiteFields: $('kiteFields'), hatFields: $('hatFields'),
+    kiteColorLabel: $('kiteColorLabel'), arrowColorLabel: $('arrowColorLabel'),
     long: $('long'), short: $('short'), start: $('start'),
     kiteColor: $('kiteColor'), arrowColor: $('arrowColor'), lineColor: $('lineColor'),
     rectW: $('rectW'), rectH: $('rectH'), rectA: $('rectA'), snap: $('snap'),
@@ -38,7 +41,7 @@
   let W = 0, H = 0;
 
   // ---- Settings ----------------------------------------------------------
-  const SAVED = ['long', 'start', 'kiteColor', 'arrowColor', 'lineColor', 'paper'];
+  const SAVED = ['pattern', 'hatShort', 'long', 'start', 'kiteColor', 'arrowColor', 'lineColor', 'paper'];
   function loadSettings() {
     try {
       const s = JSON.parse(localStorage.getItem(STORE) || '{}');
@@ -58,7 +61,24 @@
     try { localStorage.setItem(STORE, JSON.stringify(s)); } catch (_) { /* storage may be blocked */ }
   }
 
+  const isHat = () => el.pattern.value === 'hat';
+  const HAT_MIN = 2, HAT_MAX = 1000;
+  const HAT_LEVEL = 8; // fixed, so the pattern never changes as you zoom or move
+
+  // Short edge of the hat in mm, or null if out of range.
+  function hatShort() {
+    const v = parseFloat(el.hatShort.value);
+    return v >= HAT_MIN && v <= HAT_MAX ? v : null;
+  }
+
+  // The size every size-dependent limit (zoom, piece count, snapping) works
+  // from. For kites and arrows it is the long side. For hats it is the side
+  // that gives the same area per piece, so the same limits still apply.
   function validLong() {
+    if (isHat()) {
+      const s = hatShort();
+      return s ? s * Math.sqrt(window.Hat.AREA / TILE_AREA) : null;
+    }
     const v = parseFloat(el.long.value);
     return v >= MIN_MM && v <= MAX_MM ? v : null;
   }
@@ -110,11 +130,27 @@
 
   // ---- Pattern -----------------------------------------------------------
   function patternRadius(L) {
+    if (isHat()) return window.Hat.coverRadius(HAT_LEVEL) * hatShort();
     // Ask the generator for its coverage without building any tiles.
     return generate({ size: L, radius: WORLD_L * L, start: el.start.value, rotation: -90, keep: () => false }).coverRadius;
   }
 
+  function buildHatItems(box) {
+    const s = hatShort();
+    if (!s) return [];
+    const Hat = window.Hat;
+    const hats = Hat.collect(HAT_LEVEL, { x0: box.x0 / s, y0: box.y0 / s, x1: box.x1 / s, y1: box.y1 / s });
+    const a = Hat.AREA * s * s;
+    return hats.map((h) => {
+      const pts = Hat.outline.map((p) => { const [x, y] = Hat.transform(h.T, p); return [x * s, y * s]; });
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const [x, y] of pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      return { kind: h.mirrored ? 'hatm' : 'hat', pts, area: a, x0, y0, x1, y1 };
+    });
+  }
+
   function buildItems(L, box) {
+    if (isHat()) return buildHatItems(box);
     const keep = (x, y, r) => x + r > box.x0 && x - r < box.x1 && y + r > box.y0 && y - r < box.y1;
     const { tiles } = generate({ size: L, radius: WORLD_L * L, start: el.start.value, rotation: -90, keep });
     return tiles.map((t) => {
@@ -129,7 +165,7 @@
   function viewBox() {
     return { x0: -view.ox / view.s, y0: -view.oy / view.s, x1: (W - view.ox) / view.s, y1: (H - view.oy) / view.s };
   }
-  const patternKey = (L) => `${L}|${el.start.value}`;
+  const patternKey = (L) => (isHat() ? `hat|${hatShort()}` : `${L}|${el.start.value}`);
 
   // Tiles for the visible area, cached with a margin so panning rarely regenerates.
   function ensureCache(L) {
@@ -166,14 +202,18 @@
     if (problem) { el.counts.innerHTML = `<span class="error">${problem}</span>`; return; }
     const box = worldBox(rect);
     const c = countCover(toLocalItems(itemsFor(L, box), rect, box), localRect(rect), L);
-    counts = { w: rect.w, h: rect.h, a: rect.a, kites: c.kites, arrows: c.arrows };
+    counts = { w: rect.w, h: rect.h, a: rect.a, kites: c.kites, arrows: c.arrows, hats: c.hats, mirrored: c.mirrored };
     const m2 = (rect.w * rect.h) / 1e6;
+    const pieces = isHat()
+      ? `Hats: <b>${c.hats.total}</b> (${c.hats.whole} whole, ${c.hats.cut} cut)<br>` +
+        `Mirrored hats: <b>${c.mirrored.total}</b> (${c.mirrored.whole} whole, ${c.mirrored.cut} cut)<br>` +
+        `Total pieces: <b>${c.hats.total + c.mirrored.total}</b>`
+      : `Kites: <b>${c.kites.total}</b> (${c.kites.whole} whole, ${c.kites.cut} cut)<br>` +
+        `Arrows: <b>${c.arrows.total}</b> (${c.arrows.whole} whole, ${c.arrows.cut} cut)<br>` +
+        `Total pieces: <b>${c.kites.total + c.arrows.total}</b>`;
     el.counts.innerHTML =
       `<b>Rectangle ${Math.round(rect.w)} &times; ${Math.round(rect.h)} mm</b> (${m2.toFixed(2)} m&sup2;)` +
-      (rect.a ? `, turned ${fmtAngle(rect.a)}&deg;` : '') + '<br>' +
-      `Kites: <b>${c.kites.total}</b> (${c.kites.whole} whole, ${c.kites.cut} cut)<br>` +
-      `Arrows: <b>${c.arrows.total}</b> (${c.arrows.whole} whole, ${c.arrows.cut} cut)<br>` +
-      `Total pieces: <b>${c.kites.total + c.arrows.total}</b>`;
+      (rect.a ? `, turned ${fmtAngle(rect.a)}&deg;` : '') + '<br>' + pieces;
   }
   const fmtAngle = (a) => (Math.round(a * 10) / 10).toString();
 
@@ -255,7 +295,9 @@
 
     const L = validLong();
     if (!L) {
-      setStatus(`Enter a long side between ${MIN_MM} and ${MAX_MM} mm.`, true);
+      setStatus(isHat()
+        ? `Enter a hat short edge between ${HAT_MIN} and ${HAT_MAX} mm.`
+        : `Enter a long side between ${MIN_MM} and ${MAX_MM} mm.`, true);
       return;
     }
     const { items } = ensureCache(L);
@@ -264,7 +306,7 @@
     const { s, ox, oy } = view;
     for (const it of items) {
       if (it.x1 < vb.x0 || it.x0 > vb.x1 || it.y1 < vb.y0 || it.y0 > vb.y1) continue;
-      const path = it.kind === 'kite' ? kites : darts;
+      const path = it.kind === 'kite' || it.kind === 'hat' ? kites : darts;
       const p = it.pts;
       path.moveTo(p[0][0] * s + ox, p[0][1] * s + oy);
       for (let i = 1; i < p.length; i++) path.lineTo(p[i][0] * s + ox, p[i][1] * s + oy);
@@ -445,7 +487,9 @@
   function exportPdf() {
     const L = validLong();
     if (!L) {
-      setStatus(`Enter a long side between ${MIN_MM} and ${MAX_MM} mm before exporting.`, true);
+      setStatus(isHat()
+        ? `Enter a hat short edge between ${HAT_MIN} and ${HAT_MAX} mm before exporting.`
+        : `Enter a long side between ${MIN_MM} and ${MAX_MM} mm before exporting.`, true);
       return;
     }
     scheduleCounts(true); // make sure the counts match the current rectangle
@@ -457,15 +501,25 @@
       const box = worldBox(big);
       plan = { rect: localRect(rect), L, angle: rect.a, items: toLocalItems(buildItems(L, box), rect, box) };
     }
-    const res = window.KitePdf.exportKiteArrow({
-      L,
-      paper: el.paper.value,
-      kiteColor: el.kiteColor.value,
-      arrowColor: el.arrowColor.value,
-      lineColor: el.lineColor.value,
-      cover: counts,
-      layout: plan,
-    });
+    const res = isHat()
+      ? window.KitePdf.exportHat({
+        s: hatShort(),
+        paper: el.paper.value,
+        hatColor: el.kiteColor.value,
+        mirrorColor: el.arrowColor.value,
+        lineColor: el.lineColor.value,
+        cover: counts,
+        layout: plan,
+      })
+      : window.KitePdf.exportKiteArrow({
+        L,
+        paper: el.paper.value,
+        kiteColor: el.kiteColor.value,
+        arrowColor: el.arrowColor.value,
+        lineColor: el.lineColor.value,
+        cover: counts,
+        layout: plan,
+      });
     if (res.error) {
       setStatus(res.error, true);
       return;
@@ -474,7 +528,9 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `kite-and-arrow-${L.toFixed(1).replace('.', '_')}mm-${el.paper.value}.pdf`;
+    a.download = isHat()
+      ? `hat-${hatShort().toFixed(1).replace('.', '_')}mm-${el.paper.value}.pdf`
+      : `kite-and-arrow-${L.toFixed(1).replace('.', '_')}mm-${el.paper.value}.pdf`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -500,10 +556,33 @@
     applyRect({ ...rect, w, h, a: normAngle(a) }); // resizes around the centre
   }
 
+  // Show the fields for the chosen pattern. Hats reuse the two colours:
+  // the first for ordinary hats, the second for mirrored ones.
+  function applyMode() {
+    const hat = isHat();
+    el.kiteFields.classList.toggle('hidden', hat);
+    el.hatFields.classList.toggle('hidden', !hat);
+    el.kiteColorLabel.textContent = hat ? 'Hat colour' : 'Kite colour';
+    el.arrowColorLabel.textContent = hat ? 'Mirrored hat colour' : 'Arrow colour';
+  }
+  const syncHatLong = () => {
+    const v = parseFloat(el.hatShort.value);
+    el.hatLong.value = Number.isFinite(v) ? (v * Math.sqrt(3)).toFixed(1) : '';
+  };
+
   loadSettings();
-  el.short.value = validLong() ? (validLong() / PHI).toFixed(1) : '';
+  applyMode();
+  syncHatLong();
+  { const v = parseFloat(el.long.value); el.short.value = v >= MIN_MM && v <= MAX_MM ? (v / PHI).toFixed(1) : ''; }
   syncRectInputs();
 
+  el.pattern.addEventListener('input', () => { applyMode(); patternChanged(); });
+  el.hatShort.addEventListener('input', () => { syncHatLong(); patternChanged(); });
+  el.hatLong.addEventListener('input', () => {
+    const v = parseFloat(el.hatLong.value);
+    if (Number.isFinite(v)) el.hatShort.value = (v / Math.sqrt(3)).toFixed(1);
+    patternChanged();
+  });
   el.long.addEventListener('input', () => {
     const v = parseFloat(el.long.value);
     el.short.value = Number.isFinite(v) ? (v / PHI).toFixed(1) : '';

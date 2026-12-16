@@ -32,6 +32,7 @@
     #export { width: 100%; padding: 8px; font-size: 14px; font-weight: 600; cursor: pointer; margin-top: 6px; }
     #toggle { font-size: 12px; cursor: pointer; }
     #status { font-size: 12px; color: #333; margin-top: 8px; }
+    .hidden { display: none; }
     .error, #status.error { color: #b00020; }
   </style>
 </head>
@@ -42,13 +43,22 @@
     <h1><span>Kites and Arrows</span><button id="toggle" type="button" aria-expanded="true">Hide</button></h1>
     <div class="body">
       <h2>Pieces</h2>
-      <div class="row"><label for="long">Long side (mm)</label><input id="long" type="number" min="5" max="2000" step="0.1" value="60"></div>
-      <div class="row"><label for="short">Short side (mm)</label><input id="short" type="number" min="3" max="1236" step="0.1"></div>
-      <div class="hint">Short side = long side &divide; 1.618 (golden ratio). Penrose kites and arrows only tile with this ratio, so the two sizes are linked.</div>
-      <div class="row"><label for="start">Pattern variant</label>
-        <select id="start"><option value="sun">A (grown from a sun)</option><option value="star">B (grown from a star)</option></select></div>
-      <div class="row"><label for="kiteColor">Kite colour</label><input id="kiteColor" type="color" value="#f2b134"></div>
-      <div class="row"><label for="arrowColor">Arrow colour</label><input id="arrowColor" type="color" value="#3a7ca5"></div>
+      <div class="row"><label for="pattern">Pattern</label>
+        <select id="pattern"><option value="kites">Kites and arrows</option><option value="hat">Hat (einstein tile)</option></select></div>
+      <div id="kiteFields">
+        <div class="row"><label for="long">Long side (mm)</label><input id="long" type="number" min="5" max="2000" step="0.1" value="60"></div>
+        <div class="row"><label for="short">Short side (mm)</label><input id="short" type="number" min="3" max="1236" step="0.1"></div>
+        <div class="hint">Short side = long side &divide; 1.618 (golden ratio). Penrose kites and arrows only tile with this ratio, so the two sizes are linked.</div>
+        <div class="row"><label for="start">Pattern variant</label>
+          <select id="start"><option value="sun">A (grown from a sun)</option><option value="star">B (grown from a star)</option></select></div>
+      </div>
+      <div id="hatFields" class="hidden">
+        <div class="row"><label for="hatShort">Short edge (mm)</label><input id="hatShort" type="number" min="2" max="1000" step="0.1" value="10"></div>
+        <div class="row"><label for="hatLong">Long edge (mm)</label><input id="hatLong" type="number" min="3.4" max="1732" step="0.1"></div>
+        <div class="hint">The hat is a single 13-sided shape that tiles the plane only without repeating (Smith, Myers, Kaplan and Goodman-Strauss, 2023). Long edge = short edge &times; &radic;3. About 1 in 8 hats is a mirror image, so it is counted and coloured separately.</div>
+      </div>
+      <div class="row"><label for="kiteColor" id="kiteColorLabel">Kite colour</label><input id="kiteColor" type="color" value="#f2b134"></div>
+      <div class="row"><label for="arrowColor" id="arrowColorLabel">Arrow colour</label><input id="arrowColor" type="color" value="#3a7ca5"></div>
       <div class="row"><label for="lineColor">Line colour</label><input id="lineColor" type="color" value="#1d1d1d"></div>
 
       <h2>Rectangle to cover</h2>
@@ -84,6 +94,7 @@
   </div>
 
   <script src="penrose.js"></script>
+  <script src="hat.js"></script>
   <script src="pack.js"></script>
   <script src="pdf.js"></script>
   <script src="app.js"></script>
