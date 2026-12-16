@@ -96,13 +96,12 @@
       c.push(`BT /${font} ${size} Tf ${n(co)} ${n(si)} ${n(-si)} ${n(co)} ${n(x * PT)} ${n(y * PT)} Tm ${pdfStr(str)} Tj ET`);
     };
 
-    // Shapes
+    // Shapes: outlines only, no fill, so the pieces print as clean cutting lines.
     c.push('q');
     c.push('0.5 w 1 j');
     c.push(`${opts.line} RG`);
-    c.push(`${opts.fill} rg`);
     for (const poly of polys) {
-      c.push(P(poly[0]) + ' m ' + poly.slice(1).map((p) => P(p) + ' l').join(' ') + ' h B');
+      c.push(P(poly[0]) + ' m ' + poly.slice(1).map((p) => P(p) + ' l').join(' ') + ' h S');
     }
     c.push('Q');
 
@@ -328,7 +327,7 @@
     const ratio = 1 / k;
     text('F1', 9, MARGIN, top - 17.5,
       `Scaled to fit the page (about 1:${ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)}), not real size. ` +
-      `Long side ${mm1(plan.L)} mm.`);
+      `Long side ${mm1(plan.L)} mm.` + (plan.angle ? ` Rectangle turned ${Math.round(plan.angle * 10) / 10}\u00b0 on the pattern.` : ''));
     // Colour key
     const key = (x, rgb, label) => {
       c.push(`q ${rgb} rg ${hexToRgb(colours.lineColor)} RG 0.4 w ${n(x * PT)} ${n((MARGIN + 1) * PT)} ${n(5 * PT)} ${n(4 * PT)} re B Q`);

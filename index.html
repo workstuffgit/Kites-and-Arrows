@@ -54,6 +54,15 @@
       <h2>Rectangle to cover</h2>
       <div class="row"><label for="rectW">Width (mm)</label><input id="rectW" type="number" min="1" step="1"></div>
       <div class="row"><label for="rectH">Height (mm)</label><input id="rectH" type="number" min="1" step="1"></div>
+      <div class="row"><label for="rectA">Angle (&deg;)</label><input id="rectA" type="number" min="-180" max="180" step="1"></div>
+      <div class="buttons">
+        <button id="rectA4" type="button" title="Set the rectangle to A4 (210 x 297 mm)">A4</button>
+        <button id="rectLetter" type="button" title="Set the rectangle to Letter (215.9 x 279.4 mm)">Letter</button>
+        <button id="rectSwap" type="button" title="Swap width and height (portrait / landscape)">Swap W/H</button>
+        <button id="rectRot0" type="button" title="Set the angle back to 0">0&deg;</button>
+      </div>
+      <div class="row"><label for="snap">Snap corners to piece corners</label><input id="snap" type="checkbox" checked></div>
+      <div class="hint">Snapping applies when you drag a corner to resize, not when you move the rectangle.</div>
       <div class="buttons"><button id="centreRect" type="button">Move to view centre</button><button id="fitRect" type="button">Zoom to rectangle</button></div>
       <div id="counts"></div>
 
